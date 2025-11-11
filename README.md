@@ -81,6 +81,45 @@ generator.generate_stripped_cif_from_file("input.cif", "output.cif")
 
 ---
 
+## cif_to_table.py
+
+Generate crystallographic tables from CIF files for inclusion in reports. Exports data to Excel format with proper formatting.
+
+### Usage examples
+
+- Generate table from a single CIF file:
+
+    python cif_to_table.py structure.cif
+
+- Generate table from merged dataset with individual collection data:
+
+    python cif_to_table.py m_971_973_974_978_980_981.cif --exp-root ./data
+
+- Specify custom output filename:
+
+    python cif_to_table.py structure.cif --output report_table.xlsx
+
+- Skip the merged collections table:
+
+    python cif_to_table.py merged.cif --no-merged-table
+
+### Options
+- --output, -o: Specify output Excel filename (default: `<cif_name>_table.xlsx`)
+- --merged, -m: Force treat as merged dataset (auto-detected by default)
+- --exp-root: Root directory containing `exp_#` folders with `.cif_od` files (default: current directory)
+- --no-merged-table: Skip generating the merged collections table
+
+### Notes
+- Auto-detects merged datasets by looking for "List of Runs" in the CIF file
+- For merged datasets, the script extracts experiment numbers from the CIF filename (e.g., `m_971_973_974_978_980_981.cif` → experiments 971, 973, 974, 978, 980, 981)
+- Looks for corresponding `exp_#/exp_#.cif_od` files to generate the "Distinct Data Collections" table
+- Outputs properly formatted Excel file with:
+  - Main crystallographic data table (identification code, cell parameters, refinement statistics, etc.)
+  - Optional merged collections table showing cell parameters for each individual data collection
+- Requires openpyxl: `pip install openpyxl`
+
+---
+
 ## unpaired_electrons.py
 
 Calculate the number of unpaired electrons for elements in different oxidation states. Handles high-spin and low-spin configurations for transition metal complexes.
