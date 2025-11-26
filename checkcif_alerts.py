@@ -16,6 +16,7 @@ Usage examples:
 from __future__ import annotations
 
 import argparse
+import gzip
 import json
 import re
 import sys
@@ -35,9 +36,21 @@ CACHE_FILE = Path.home() / ".cache" / "checkcif_alerts.json"
 def fetch_validation_page(url: str = IUCR_VALIDATION_URL, timeout: int = 10) -> str:
     """Fetch the IUCr validation page HTML content."""
     try:
-        req = Request(url, headers={'User-Agent': 'Mozilla/5.0', 'Accept-Charset': 'utf-8'})
+        headers = {
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36',
+            'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+            'Accept-Language': 'en-US,en;q=0.5',
+            'Accept-Encoding': 'gzip, deflate',
+            'Connection': 'keep-alive',
+            'Upgrade-Insecure-Requests': '1'
+        }
+        req = Request(url, headers=headers)
         with urlopen(req, timeout=timeout) as response:
-            return response.read().decode('utf-8', errors='replace')
+            data = response.read()
+            # Check if the response is gzip-compressed
+            if response.headers.get('Content-Encoding') == 'gzip':
+                data = gzip.decompress(data)
+            return data.decode('utf-8', errors='replace')
     except URLError as e:
         raise RuntimeError(f"Failed to fetch page: {e}")
 
@@ -49,9 +62,21 @@ def fetch_alert_detail(detail_file: str, base_url: str = IUCR_DETAIL_BASE_URL, t
     
     url = base_url + detail_file
     try:
-        req = Request(url, headers={'User-Agent': 'Mozilla/5.0', 'Accept-Charset': 'utf-8'})
+        headers = {
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36',
+            'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+            'Accept-Language': 'en-US,en;q=0.5',
+            'Accept-Encoding': 'gzip, deflate',
+            'Connection': 'keep-alive',
+            'Upgrade-Insecure-Requests': '1'
+        }
+        req = Request(url, headers=headers)
         with urlopen(req, timeout=timeout) as response:
-            return response.read().decode('utf-8', errors='replace')
+            data = response.read()
+            # Check if the response is gzip-compressed
+            if response.headers.get('Content-Encoding') == 'gzip':
+                data = gzip.decompress(data)
+            return data.decode('utf-8', errors='replace')
     except URLError:
         return None
 
@@ -271,13 +296,13 @@ def main(argv: List[str] | None = None) -> int:
     # Ensure UTF-8 encoding for stdout/stderr on Windows
     if sys.platform == 'win32':
         import io
-        if hasattr(sys.stdout, 'reconfigure'):
-            sys.stdout.reconfigure(encoding='utf-8')
-            sys.stderr.reconfigure(encoding='utf-8')
-        else:
-            # Fallback for older Python versions
+        # Use a consistent approach that works across Python versions
+        try:
             sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8', errors='replace')
             sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding='utf-8', errors='replace')
+        except Exception:
+            # If wrapping fails for any reason, continue with defaults
+            pass
     
     args = parse_args(list(argv))
     

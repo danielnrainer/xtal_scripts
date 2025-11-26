@@ -72,7 +72,7 @@ Classes:
 
 import os
 import re
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Dict, List, Optional, Tuple, Any
 from pathlib import Path
 
 
@@ -292,14 +292,16 @@ class StrippedCIFGenerator:
             header_file_path: Optional path to a header file to include at the top of stripped CIFs
         """
         self.parser = SimpleCIFParser()
-        self.header_file_path = header_file_path
-        self._header_content = None
+        self.header_file_path: Optional[str] = header_file_path
+        self._header_content: Optional[str] = None
         
         if header_file_path and os.path.exists(header_file_path):
             self._load_header()
     
-    def _load_header(self):
-        """Load header content from file."""
+    def _load_header(self) -> None:
+        """Load header content from file (safe with Optional path)."""
+        if not self.header_file_path:
+            return
         try:
             with open(self.header_file_path, 'r', encoding='utf-8') as f:
                 self._header_content = f.read().strip()
@@ -635,7 +637,7 @@ class StrippedCIFGenerator:
         # Add symmetry information (non-loop fields)
         symmetry_fields = self._get_symmetry_fields(essential_fields)
         if symmetry_fields:
-            for field_name, field in symmetry_fields.items():
+            for field in symmetry_fields.values():
                 lines.extend(self._format_field(field))
             lines.append('')
         
@@ -647,7 +649,7 @@ class StrippedCIFGenerator:
         # Add unit cell parameters
         cell_fields = self._get_cell_fields(essential_fields)
         if cell_fields:
-            for field_name, field in cell_fields.items():
+            for field in cell_fields.values():
                 lines.extend(self._format_field(field))
             lines.append('')
         
@@ -712,6 +714,9 @@ class StrippedCIFGenerator:
     def set_header_file(self, header_file_path: str):
         """Set a new header file path and load its content."""
         self.header_file_path = header_file_path
+        if not header_file_path:
+            self._header_content = None
+            return
         if os.path.exists(header_file_path):
             self._load_header()
         else:
@@ -722,7 +727,7 @@ class StrippedCIFGenerator:
         """Get a list of all essential field names that are retained in stripped CIFs."""
         return sorted(list(self.ESSENTIAL_FIELDS))
     
-    def validate_cif_for_stripping(self, cif_content: str) -> Dict[str, any]:
+    def validate_cif_for_stripping(self, cif_content: str) -> Dict[str, Any]:
         """
         Validate if a CIF contains sufficient information for creating a meaningful stripped version.
         
@@ -922,10 +927,33 @@ Examples:
     if args.validate_only:
         print(f"\nValidation complete. CIF is {'suitable' if validation['is_suitable'] else 'not suitable'} for stripping.")
         return
-    
-    # Require output file for generation
+
+    # Determine output file path.
+    # If no output was provided, default to the input file's directory and
+    # use the input stem with suffix '_stripped.cif'. If the user supplies an
+    # existing directory (or a path that ends with a separator), place the
+    # default-named file inside that directory.
+    input_path = Path(args.input_file)
+    input_dir = input_path.parent
+    default_name = f"{input_path.stem}_stripped.cif"
+
     if not args.output_file:
-        parser.error("Output file is required for CIF generation (use --validate-only to skip generation)")
+        output_path = input_dir / default_name
+        print(f"No output file provided. Using default: {output_path}")
+    else:
+        candidate = Path(args.output_file)
+        # If candidate is an existing directory, or looks like a directory (ends with separator), use it
+        looks_like_dir = str(args.output_file).endswith(os.path.sep) or str(args.output_file).endswith('/') or str(args.output_file).endswith('\\')
+        if candidate.exists() and candidate.is_dir() or looks_like_dir:
+            output_path = candidate / default_name
+        else:
+            # Treat candidate as a file path. If it is a directory that does not exist,
+            # fall back to using it as a file path (will raise on write if invalid).
+            output_path = candidate
+
+    # Ensure parent directory exists for the output (do not create unexpectedly, just warn)
+    if not output_path.parent.exists():
+        print(f"Warning: Output directory '{output_path.parent}' does not exist. Writing may fail.")
     
     # Generate stripped CIF
     print(f"\nGenerating stripped CIF...")
@@ -933,11 +961,12 @@ Examples:
         include_header = not args.no_header and header_file_path is not None
         stripped_content = generator.generate_stripped_cif(cif_content, include_header)
         
-        # Write output file
-        with open(args.output_file, 'w', encoding='utf-8') as f:
+        # Write output file (use computed output_path)
+        out_path_str = str(output_path)
+        with open(out_path_str, 'w', encoding='utf-8') as f:
             f.write(stripped_content)
         
-        print(f"✓ Stripped CIF saved to: {args.output_file}")
+        print(f"✓ Stripped CIF saved to: {out_path_str}")
         print(f"  Header included: {'✓' if include_header else '✗'}")
         print(f"  Original file size: {len(cif_content)} characters")
         print(f"  Stripped file size: {len(stripped_content)} characters")
