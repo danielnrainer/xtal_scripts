@@ -282,6 +282,16 @@ class StrippedCIFGenerator:
         '_atom_site_fract_z',
         '_atom_site_U_iso_or_equiv',
         '_atom_site_adp_type',  # Use adp_type instead of thermal_displace_type
+        '_atom_site_thermal_displace_type',  # Also keep this variant
+        
+        # Anisotropic displacement parameters (loop)
+        '_atom_site_aniso_label',
+        '_atom_site_aniso_U_11',
+        '_atom_site_aniso_U_22',
+        '_atom_site_aniso_U_33',
+        '_atom_site_aniso_U_23',
+        '_atom_site_aniso_U_13',
+        '_atom_site_aniso_U_12',
     }
     
     def __init__(self, header_file_path: Optional[str] = None):
@@ -330,11 +340,11 @@ class StrippedCIFGenerator:
         essential_fields = self._filter_essential_fields(fields)
         
         # Identify and extract loops
-        symmetry_loop, atom_site_loop = self._extract_loops(cif_content, essential_fields)
+        symmetry_loop, atom_site_loop, aniso_loop = self._extract_loops(cif_content, essential_fields)
         
         # Generate the stripped CIF content
         stripped_content = self._build_stripped_cif(
-            data_block_name, essential_fields, symmetry_loop, atom_site_loop, include_header
+            data_block_name, essential_fields, symmetry_loop, atom_site_loop, aniso_loop, include_header
         )
         
         return stripped_content
@@ -387,20 +397,21 @@ class StrippedCIFGenerator:
                 essential[field_name] = field
         return essential
     
-    def _extract_loops(self, cif_content: str, essential_fields: Dict[str, CIFField]) -> Tuple[Optional[str], Optional[str]]:
+    def _extract_loops(self, cif_content: str, essential_fields: Dict[str, CIFField]) -> Tuple[Optional[str], Optional[str], Optional[str]]:
         """
-        Extract loop structures for symmetry operations and atomic coordinates.
+        Extract loop structures for symmetry operations, atomic coordinates, and anisotropic displacement parameters.
         
         Args:
             cif_content: Original CIF content
             essential_fields: Dictionary of essential fields
             
         Returns:
-            Tuple of (symmetry_loop_content, atom_site_loop_content)
+            Tuple of (symmetry_loop_content, atom_site_loop_content, aniso_loop_content)
         """
         lines = cif_content.splitlines()
         symmetry_loop = None
         atom_site_loop = None
+        aniso_loop = None
         
         i = 0
         while i < len(lines):
@@ -413,6 +424,9 @@ class StrippedCIFGenerator:
                 # Determine loop type based on field names
                 if self._is_symmetry_loop(loop_content):
                     symmetry_loop = loop_content
+                elif self._is_aniso_loop(loop_content):
+                    # Keep aniso loop as-is (all fields are essential)
+                    aniso_loop = loop_content
                 elif self._is_atom_site_loop(loop_content):
                     # Filter atom site loop to only include essential fields
                     atom_site_loop = self._filter_atom_site_loop(loop_content)
@@ -421,7 +435,7 @@ class StrippedCIFGenerator:
             else:
                 i += 1
         
-        return symmetry_loop, atom_site_loop
+        return symmetry_loop, atom_site_loop, aniso_loop
     
     def _extract_single_loop(self, lines: List[str], start_index: int) -> Tuple[str, int]:
         """Extract a complete loop structure starting from loop_ keyword."""
@@ -501,6 +515,18 @@ class StrippedCIFGenerator:
             
         return matches >= 3
     
+    def _is_aniso_loop(self, loop_content: str) -> bool:
+        """Check if a loop contains anisotropic displacement parameter fields."""
+        aniso_indicators = [
+            '_atom_site_aniso_label',
+            '_atom_site_aniso_U_11',
+            '_atom_site_aniso_U_22',
+            '_atom_site_aniso_U_33'
+        ]
+        # Must have at least 3 of the aniso fields to be considered an aniso loop
+        matches = sum(1 for indicator in aniso_indicators if indicator in loop_content)
+        return matches >= 3
+    
     def _filter_atom_site_loop(self, loop_content: str) -> str:
         """Filter atom site loop to include only essential fields in the correct order."""
         lines = loop_content.splitlines()
@@ -513,13 +539,13 @@ class StrippedCIFGenerator:
             '_atom_site_fract_y',
             '_atom_site_fract_z',
             '_atom_site_U_iso_or_equiv',
-            '_atom_site_adp_type'
+            '_atom_site_thermal_displace_type',  # Keep this as primary
+            '_atom_site_adp_type'  # Also support this variant
         ]
         
         # Alternative field names that should be mapped to essential fields
-        field_aliases = {
-            '_atom_site_thermal_displace_type': '_atom_site_adp_type'
-        }
+        field_aliases = {}
+        # Note: We now list both variants as essential, so no aliasing needed
         
         # Find the start of field definitions (after loop_)
         field_start = 1  # Skip the 'loop_' line
@@ -621,7 +647,7 @@ class StrippedCIFGenerator:
     
     def _build_stripped_cif(self, data_block_name: str, essential_fields: Dict[str, CIFField],
                            symmetry_loop: Optional[str], atom_site_loop: Optional[str],
-                           include_header: bool) -> str:
+                           aniso_loop: Optional[str], include_header: bool) -> str:
         """Build the final stripped CIF content."""
         lines = []
         
@@ -656,6 +682,11 @@ class StrippedCIFGenerator:
         # Add atomic coordinates loop
         if atom_site_loop:
             lines.append(atom_site_loop.strip())
+            lines.append('')
+        
+        # Add anisotropic displacement parameters loop (if present)
+        if aniso_loop:
+            lines.append(aniso_loop.strip())
             lines.append('')
         
         # Add END marker
