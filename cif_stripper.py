@@ -10,6 +10,9 @@ USAGE:
 Command Line:
     # Basic usage - strip a CIF file
     python cif_stripper.py input.cif output_stripped.cif
+
+    # GUI-assisted usage (pick input CIF + output folder)
+    python cif_stripper.py --gui
     
     # Strip without header
     python cif_stripper.py input.cif output_stripped.cif --no-header
@@ -280,6 +283,7 @@ class StrippedCIFGenerator:
         '_atom_site_fract_x',
         '_atom_site_fract_y',
         '_atom_site_fract_z',
+        '_atom_site_occupancy',
         '_atom_site_U_iso_or_equiv',
         '_atom_site_adp_type',  # Use adp_type instead of thermal_displace_type
         '_atom_site_thermal_displace_type',  # Also keep this variant
@@ -390,12 +394,73 @@ class StrippedCIFGenerator:
         return 'data_stripped'  # Default if not found
     
     def _filter_essential_fields(self, fields: Dict[str, CIFField]) -> Dict[str, CIFField]:
-        """Filter fields to keep only essential ones."""
-        essential = {}
+        """Filter fields to keep only essential ones, preferring modern dotted tags when both exist."""
+        essential_canonical = {self._canonical_field_name(f) for f in self.ESSENTIAL_FIELDS}
+        selected_fields: Dict[str, Tuple[bool, CIFField]] = {}
+
         for field_name, field in fields.items():
-            if field_name.lower() in {f.lower() for f in self.ESSENTIAL_FIELDS}:
-                essential[field_name] = field
-        return essential
+            canonical_name = self._canonical_field_name(field_name)
+            if canonical_name not in essential_canonical:
+                continue
+
+            is_modern = self._is_modern_field_name(field_name)
+            existing = selected_fields.get(canonical_name)
+            if existing is None or (is_modern and not existing[0]):
+                normalized_field = CIFField(
+                    self._to_legacy_field_name(field.name),
+                    field.value,
+                    field.is_multiline,
+                )
+                selected_fields[canonical_name] = (is_modern, normalized_field)
+
+        return {field.name: field for _, field in selected_fields.values()}
+
+    def _canonical_field_name(self, field_name: str) -> str:
+        """
+        Normalize CIF data names so legacy and modern notation can be matched.
+
+        Legacy: _atom_site_fract_x
+        Modern: _atom_site.fract_x
+        Canonical form used internally: _atom_site_fract_x
+        """
+        name = field_name.strip()
+        if name.startswith('_') and '.' in name:
+            return name.replace('.', '_', 1).lower()
+        return name.lower()
+
+    def _to_legacy_field_name(self, field_name: str) -> str:
+        """Convert modern dotted CIF tag style to legacy underscore style for output consistency."""
+        name = field_name.strip()
+        if name.startswith('_') and '.' in name:
+            return name.replace('.', '_', 1)
+        return name
+
+    def _is_modern_field_name(self, field_name: str) -> bool:
+        """Return True when a CIF field uses modern dotted notation."""
+        name = field_name.strip()
+        return name.startswith('_') and '.' in name
+
+    def _get_loop_field_names(self, loop_content: str) -> List[str]:
+        """Extract field names from a loop block in declaration order."""
+        lines = loop_content.splitlines()
+        field_names = []
+        i = 1  # Skip loop_
+        while i < len(lines):
+            line = lines[i].strip()
+            if not line:
+                i += 1
+                continue
+            if line.startswith('_'):
+                field_names.append(line)
+                i += 1
+            else:
+                break
+        return field_names
+
+    def _loop_modern_score(self, loop_content: str) -> int:
+        """Score loops by number of dotted fields; higher score means stronger modern-style match."""
+        return sum(1 for field_name in self._get_loop_field_names(loop_content)
+                   if self._is_modern_field_name(field_name))
     
     def _extract_loops(self, cif_content: str, essential_fields: Dict[str, CIFField]) -> Tuple[Optional[str], Optional[str], Optional[str]]:
         """
@@ -412,6 +477,9 @@ class StrippedCIFGenerator:
         symmetry_loop = None
         atom_site_loop = None
         aniso_loop = None
+        symmetry_score = -1
+        atom_site_score = -1
+        aniso_score = -1
         
         i = 0
         while i < len(lines):
@@ -423,19 +491,45 @@ class StrippedCIFGenerator:
                 
                 # Determine loop type based on field names
                 if self._is_symmetry_loop(loop_content):
-                    symmetry_loop = loop_content
+                    candidate_score = self._loop_modern_score(loop_content)
+                    if symmetry_loop is None or candidate_score > symmetry_score:
+                        symmetry_loop = self._normalize_loop_field_names(loop_content)
+                        symmetry_score = candidate_score
                 elif self._is_aniso_loop(loop_content):
-                    # Keep aniso loop as-is (all fields are essential)
-                    aniso_loop = loop_content
+                    candidate_score = self._loop_modern_score(loop_content)
+                    if aniso_loop is None or candidate_score > aniso_score:
+                        aniso_loop = self._normalize_loop_field_names(loop_content)
+                        aniso_score = candidate_score
                 elif self._is_atom_site_loop(loop_content):
                     # Filter atom site loop to only include essential fields
-                    atom_site_loop = self._filter_atom_site_loop(loop_content)
+                    candidate_score = self._loop_modern_score(loop_content)
+                    filtered_atom_loop = self._filter_atom_site_loop(loop_content)
+                    if atom_site_loop is None or candidate_score > atom_site_score:
+                        atom_site_loop = filtered_atom_loop
+                        atom_site_score = candidate_score
                 
                 i += lines_consumed
             else:
                 i += 1
         
         return symmetry_loop, atom_site_loop, aniso_loop
+
+    def _normalize_loop_field_names(self, loop_content: str) -> str:
+        """Normalize loop field names to legacy underscore style while preserving data rows."""
+        lines = loop_content.splitlines()
+        normalized_lines = []
+        i = 0
+
+        while i < len(lines):
+            line = lines[i]
+            stripped = line.strip()
+            if stripped.startswith('_'):
+                normalized_lines.append(self._to_legacy_field_name(stripped))
+            else:
+                normalized_lines.append(line)
+            i += 1
+
+        return '\n'.join(normalized_lines)
     
     def _extract_single_loop(self, lines: List[str], start_index: int) -> Tuple[str, int]:
         """Extract a complete loop structure starting from loop_ keyword."""
@@ -483,7 +577,8 @@ class StrippedCIFGenerator:
             '_space_group_symop_operation_xyz',
             '_space_group_symop_id'
         ]
-        return any(indicator in loop_content for indicator in symmetry_indicators)
+        loop_fields = {self._canonical_field_name(field) for field in self._get_loop_field_names(loop_content)}
+        return any(self._canonical_field_name(indicator) in loop_fields for indicator in symmetry_indicators)
     
     def _is_atom_site_loop(self, loop_content: str) -> bool:
         """Check if a loop contains atomic coordinate fields."""
@@ -495,9 +590,14 @@ class StrippedCIFGenerator:
             '_atom_site_fract_y',
             '_atom_site_fract_z'
         ]
+        loop_fields = {self._canonical_field_name(field) for field in self._get_loop_field_names(loop_content)}
         
         # Must have at least 3 of the core fields to be considered an atom site loop
-        matches = sum(1 for indicator in core_atom_site_indicators if indicator in loop_content)
+        matches = sum(
+            1
+            for indicator in core_atom_site_indicators
+            if self._canonical_field_name(indicator) in loop_fields
+        )
         
         # Also exclude restraint loops which may contain atom_site in field names
         restraint_indicators = [
@@ -523,8 +623,13 @@ class StrippedCIFGenerator:
             '_atom_site_aniso_U_22',
             '_atom_site_aniso_U_33'
         ]
+        loop_fields = {self._canonical_field_name(field) for field in self._get_loop_field_names(loop_content)}
         # Must have at least 3 of the aniso fields to be considered an aniso loop
-        matches = sum(1 for indicator in aniso_indicators if indicator in loop_content)
+        matches = sum(
+            1
+            for indicator in aniso_indicators
+            if self._canonical_field_name(indicator) in loop_fields
+        )
         return matches >= 3
     
     def _filter_atom_site_loop(self, loop_content: str) -> str:
@@ -538,6 +643,7 @@ class StrippedCIFGenerator:
             '_atom_site_fract_x',
             '_atom_site_fract_y',
             '_atom_site_fract_z',
+            '_atom_site_occupancy',
             '_atom_site_U_iso_or_equiv',
             '_atom_site_thermal_displace_type',  # Keep this as primary
             '_atom_site_adp_type'  # Also support this variant
@@ -562,7 +668,7 @@ class StrippedCIFGenerator:
                 continue
             if line.startswith('_'):
                 original_fields.append(line)
-                field_positions[line.lower()] = len(original_fields) - 1
+                field_positions[self._canonical_field_name(line)] = len(original_fields) - 1
                 i += 1
             else:
                 break
@@ -576,16 +682,17 @@ class StrippedCIFGenerator:
         # Add only essential fields that exist in the original loop
         present_essential_fields = []
         for field in essential_atom_fields:
-            field_lower = field.lower()
+            field_lower = self._canonical_field_name(field)
             if field_lower in field_positions:
                 filtered_lines.append(field)
                 present_essential_fields.append((field, field_lower))
             else:
                 # Check for aliases
                 for alias, target in field_aliases.items():
-                    if target.lower() == field_lower and alias.lower() in field_positions:
+                    if (self._canonical_field_name(target) == field_lower and
+                            self._canonical_field_name(alias) in field_positions):
                         filtered_lines.append(field)  # Use the standard name
-                        present_essential_fields.append((field, alias.lower()))
+                        present_essential_fields.append((field, self._canonical_field_name(alias)))
                         break
         
         # If no essential fields found, return the original loop content
@@ -809,6 +916,43 @@ def main():
     """Command-line interface for the StrippedCIFGenerator."""
     import argparse
     import sys
+
+    def _select_paths_with_gui() -> Tuple[Optional[str], Optional[str]]:
+        """Open minimal file/folder dialogs for CIF input and output directory."""
+        try:
+            import tkinter as tk
+            from tkinter import filedialog
+        except Exception as e:
+            print(f"Error: GUI mode requires tkinter, which is unavailable: {e}")
+            return None, None
+
+        root = tk.Tk()
+        root.withdraw()
+        root.attributes('-topmost', True)
+
+        try:
+            input_file = filedialog.askopenfilename(
+                title="Select input CIF file",
+                filetypes=[("CIF files", "*.cif"), ("All files", "*.*")],
+            )
+
+            if not input_file:
+                return None, None
+
+            input_dir = str(Path(input_file).parent)
+            output_dir = filedialog.askdirectory(
+                title="Select output folder (Cancel to use input file folder)",
+                initialdir=input_dir,
+                mustexist=True,
+            )
+
+            # Keep the flow minimal: canceling folder selection uses the input folder.
+            if not output_dir:
+                output_dir = input_dir
+
+            return input_file, output_dir
+        finally:
+            root.destroy()
     
     parser = argparse.ArgumentParser(
         description="Generate stripped CIF files containing only essential crystallographic data",
@@ -866,6 +1010,12 @@ Examples:
         action='store_true',
         help='List all essential fields that are retained in stripped CIFs'
     )
+
+    parser.add_argument(
+        '--gui',
+        action='store_true',
+        help='Open a minimal GUI to select input CIF and output folder'
+    )
     
     args = parser.parse_args()
     
@@ -901,9 +1051,20 @@ Examples:
         print(f"\nTotal: {len(essential_fields)} essential fields")
         return
     
-    # Require input file for other operations
-    if not args.input_file:
-        parser.error("Input file is required (unless using --list-fields)")
+    gui_output_dir: Optional[str] = None
+
+    # GUI mode can be requested explicitly or used as a convenience fallback when no input is provided.
+    if args.gui or not args.input_file:
+        if not args.gui and not args.input_file:
+            print("No input file provided. Opening file picker...")
+        selected_input, selected_output_dir = _select_paths_with_gui()
+        if not selected_input:
+            if args.gui:
+                print("No input file selected. Exiting.")
+                return
+            parser.error("Input file is required (unless using --list-fields)")
+        args.input_file = selected_input
+        gui_output_dir = selected_output_dir
     
     if not os.path.exists(args.input_file):
         print(f"Error: Input file '{args.input_file}' does not exist")
@@ -968,7 +1129,10 @@ Examples:
     input_dir = input_path.parent
     default_name = f"{input_path.stem}_stripped.cif"
 
-    if not args.output_file:
+    if gui_output_dir and not args.output_file:
+        output_path = Path(gui_output_dir) / default_name
+        print(f"Using GUI-selected output folder: {output_path.parent}")
+    elif not args.output_file:
         output_path = input_dir / default_name
         print(f"No output file provided. Using default: {output_path}")
     else:

@@ -55,9 +55,19 @@ Generate "stripped" CIF files containing only essential crystallographic data (s
 
 ### Usage
 
-Interactive mode (prompts for input):
+CLI with explicit paths:
 ```
 python cif_stripper.py input.cif output_stripped.cif
+```
+
+Minimal GUI picker (select input CIF and output folder):
+```
+python cif_stripper.py --gui
+```
+
+Quick convenience mode (opens file picker if no input path is given):
+```
+python cif_stripper.py
 ```
 
 With options:
@@ -76,6 +86,9 @@ generator.generate_stripped_cif_from_file("input.cif", "output.cif")
 
 ### Notes
 - Fully standalone - uses only Python standard library
+- GUI mode uses built-in `tkinter` (no pip package required)
+- If output file is omitted, defaults to `<input_stem>_stripped.cif` in the input CIF folder
+- In `--gui` mode, canceling output folder selection falls back to the input CIF folder
 - Optionally includes a custom header file
 - Creates minimal CIFs suitable for structure visualization and analysis
 
@@ -95,6 +108,10 @@ Generate crystallographic tables from CIF files for inclusion in reports. Export
 
     python cif_to_table.py m_971_973_974_978_980_981.cif --exp-root ./data
 
+- Include absolute structure determination data from Olex2 Enantiomers analysis:
+
+    python cif_to_table.py structure.cif --exp-root ./data --all-enantiomers
+
 - Specify custom output filename:
 
     python cif_to_table.py structure.cif --output report_table.xlsx
@@ -108,15 +125,128 @@ Generate crystallographic tables from CIF files for inclusion in reports. Export
 - --merged, -m: Force treat as merged dataset (auto-detected by default)
 - --exp-root: Root directory containing `exp_#` folders with `.cif_od` files (default: current directory)
 - --no-merged-table: Skip generating the merged collections table
+- --all-enantiomers: Search ALL `exp_####` folders for Enantiomers data, not just those in the CIF filename
 
-### Notes
-- Auto-detects merged datasets by looking for "List of Runs" in the CIF file
-- For merged datasets, the script extracts experiment numbers from the CIF filename (e.g., `m_971_973_974_978_980_981.cif` → experiments 971, 973, 974, 978, 980, 981)
-- Looks for corresponding `exp_#/exp_#.cif_od` files to generate the "Distinct Data Collections" table
-- Outputs properly formatted Excel file with:
-  - Main crystallographic data table (identification code, cell parameters, refinement statistics, etc.)
-  - Optional merged collections table showing cell parameters for each individual data collection
-- Requires openpyxl: `pip install openpyxl`
+### Merged Datasets
+
+For merged datasets (detected via "List of Runs" in CIF):
+- Extracts experiment numbers from the CIF filename (e.g., `m_3792_3793.cif` → experiments 3792, 3793)
+- Looks for corresponding `exp_###/exp_###.cif_od` files for cell parameters
+- Generates a "Distinct Data Collections" table showing cell parameters for each collection
+
+### Absolute Structure Determination (Enantiomers)
+
+For chiral structures (Sohncke space groups):
+- Automatically searches for `exp_###/struct/olex2_exp_###*/Enantiomers/log.txt` files
+- Parses Olex2 Enantiomers analysis output and creates an "Absolute Structure" worksheet
+- Summary table shows: Experiment name, Z-score (raw), ΔR1 (%), and source path
+- Full analysis output included for reference
+- **Use `--all-enantiomers`** to search all `exp_####` folders (useful when more experiments were analyzed than shown in the CIF filename)
+- Script will remind you to use `--exp-root` if a chiral space group is detected but no exp-root is provided
+
+### Worksheets Generated
+- **Crystal Data**: Main crystallographic information
+- **Alternative Format**: Alternative presentation of crystal data
+- **Atomic Coordinates**: Fractional coordinates and isotropic displacement parameters
+- **Aniso Displacements**: Anisotropic displacement parameters
+- **Bond Lengths**: All bond distances
+- **Bond Angles**: All bond angles
+- **Torsion Angles**: All torsion angles
+- **Hydrogen Atoms**: Hydrogen atom coordinates
+- **Hydrogen Bonds**: Hydrogen bonding information
+- **Absolute Structure** *(optional)*: Enantiomer/absolute structure determination data (if available for chiral structures)
+
+---
+
+## cif_to_docx.py
+
+Generate crystallographic tables from CIF files for inclusion in reports. Exports data to Microsoft Word (`.docx`) with configurable table and typography styling.
+
+### Usage examples
+
+- Generate report from a single CIF file:
+
+    python cif_to_docx.py structure.cif
+
+- Generate report from merged dataset with individual collection data:
+
+    python cif_to_docx.py m_971_973_974_978_980_981.cif --exp-root ./data
+
+- Include absolute structure determination data from Olex2 Enantiomers analysis:
+
+    python cif_to_docx.py structure.cif --exp-root ./data --all-enantiomers
+
+- Specify custom output filename:
+
+    python cif_to_docx.py structure.cif --output report.docx
+
+- Basic style override examples:
+
+    python cif_to_docx.py structure.cif --table-style "Light Grid Accent 1" --font-name "Arial" --font-size 10.5
+
+### Options
+- Core data options mirror `cif_to_table.py`: `--merged`, `--exp-root`, `--no-merged-table`, `--all-enantiomers`
+- `--output, -o`: Output Word filename (default: `<cif_name>_table.docx`)
+- `--title`: Document title
+- `--font-name`, `--font-size`: Base body font controls
+- `--heading-size`, `--subheading-size`: Heading font size controls
+- `--table-style`: Word table style name
+- `--label-col-cm`, `--value-col-cm`: Two-column table width controls
+
+### Sections Generated
+- **Crystal Data**
+- **Distinct Data Collections** *(optional, merged datasets)*
+- **Alternative Format**
+- **Atomic Coordinates**
+- **Aniso Displacements**
+- **Bond Lengths**
+- **Bond Angles**
+- **Torsion Angles**
+- **Hydrogen Atoms**
+- **Hydrogen Bonds**
+- **Absolute Structure** *(optional, if available for chiral structures)*
+
+---
+
+## shelxl_start_model_batch.py
+
+Batch-apply a solved SHELXL model (`.res`/`.ins`) to multiple target `.ins` files.
+
+Designed for workflows where one dataset has already been solved/refined and you want to reuse that model as the starting point for several additional data collections (for example, collections processed in CrysAlisPRO).
+
+### What it does
+
+- Reads the reference file and extracts everything between the final `UNIT` line and `HKLF`/`END`
+- For each target `.ins` file:
+  - keeps the target header up to and including `UNIT` (preserving dataset-specific cell/header data)
+  - keeps the target `HKLF`/`END` tail (preserving reflection linkage and ending section)
+  - replaces the middle section with the reference model/refinement block
+
+### Usage examples
+
+- In-place update all `.ins` files under a directory (creates `.bak` backups):
+
+    python shelxl_start_model_batch.py ref_model.res ./data --pattern "*.ins"
+
+- Preview only (no files changed):
+
+    python shelxl_start_model_batch.py ref_model.res ./data --dry-run
+
+- Write to new sibling files instead of editing originals:
+
+    python shelxl_start_model_batch.py ref_model.res ./data --suffix "_start"
+
+- Exclude some files/folders:
+
+    python shelxl_start_model_batch.py ref_model.res ./data --exclude "*_start.ins" --exclude "*/archive/*"
+
+### Options
+
+- `--pattern`: Filename pattern used when scanning directories (default: `*.ins`)
+- `--exclude`: Exclude by basename or full-path glob (repeatable)
+- `--suffix`: Output suffix for non-destructive writes (e.g., `_start`)
+- `--backup-ext`: Backup extension for in-place writes (default: `.bak`)
+- `--dry-run`: Show what would be changed without writing files
 
 ---
 
