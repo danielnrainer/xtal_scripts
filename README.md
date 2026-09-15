@@ -57,10 +57,16 @@ Generate "stripped" CIF files containing only essential crystallographic data (s
 
 CLI with explicit paths:
 ```
-python cif_stripper.py input.cif output_stripped.cif
+python cif_stripper.py input.cif -o output_stripped.cif
 ```
 
-Minimal GUI picker (select input CIF and output folder):
+Strip several CIF files at once (batch mode):
+```
+python cif_stripper.py file1.cif file2.cif file3.cif
+python cif_stripper.py *.cif -o output_folder
+```
+
+Minimal GUI picker (select one or more input CIFs and an output folder):
 ```
 python cif_stripper.py --gui
 ```
@@ -72,7 +78,7 @@ python cif_stripper.py
 
 With options:
 ```
-python cif_stripper.py input.cif output.cif --no-header
+python cif_stripper.py input.cif -o output.cif --no-header
 python cif_stripper.py input.cif --validate-only
 python cif_stripper.py --list-fields
 ```
@@ -86,9 +92,11 @@ generator.generate_stripped_cif_from_file("input.cif", "output.cif")
 
 ### Notes
 - Fully standalone - uses only Python standard library
-- GUI mode uses built-in `tkinter` (no pip package required)
-- If output file is omitted, defaults to `<input_stem>_stripped.cif` in the input CIF folder
-- In `--gui` mode, canceling output folder selection falls back to the input CIF folder
+- Accepts multiple input files (and glob patterns) in one run; each is processed independently with its own validation/summary, plus an overall pass/fail count
+- Output is specified with `-o`/`--output`: a file path when stripping a single input, or a folder when stripping multiple inputs (created automatically if it doesn't exist)
+- GUI mode uses built-in `tkinter` (no pip package required) and supports selecting multiple input files
+- If no output is given, defaults to `<input_stem>_stripped.cif` next to each input CIF
+- In `--gui` mode, canceling output folder selection falls back to each input CIF's own folder
 - Optionally includes a custom header file
 - Creates minimal CIFs suitable for structure visualization and analysis
 

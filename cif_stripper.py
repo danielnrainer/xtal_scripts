@@ -9,16 +9,20 @@ USAGE:
 ------
 Command Line:
     # Basic usage - strip a CIF file
-    python cif_stripper.py input.cif output_stripped.cif
+    python cif_stripper.py input.cif -o output_stripped.cif
 
-    # GUI-assisted usage (pick input CIF + output folder)
+    # Strip several CIF files at once (output next to each input, or into a folder)
+    python cif_stripper.py file1.cif file2.cif file3.cif
+    python cif_stripper.py *.cif -o output_folder
+
+    # GUI-assisted usage (pick one or more input CIFs + output folder)
     python cif_stripper.py --gui
     
     # Strip without header
-    python cif_stripper.py input.cif output_stripped.cif --no-header
+    python cif_stripper.py input.cif -o output_stripped.cif --no-header
     
     # Use custom header file
-    python cif_stripper.py input.cif output_stripped.cif --header custom_header.txt
+    python cif_stripper.py input.cif -o output_stripped.cif --header custom_header.txt
     
     # Validate a CIF before stripping (no output file created)
     python cif_stripper.py input.cif --validate-only
@@ -915,60 +919,97 @@ class StrippedCIFGenerator:
 def main():
     """Command-line interface for the StrippedCIFGenerator."""
     import argparse
+    import glob
     import sys
 
-    def _select_paths_with_gui() -> Tuple[Optional[str], Optional[str]]:
-        """Open minimal file/folder dialogs for CIF input and output directory."""
+    def _select_paths_with_gui() -> Tuple[List[str], Optional[str]]:
+        """Open minimal file/folder dialogs for one or more CIF inputs and an output directory."""
         try:
             import tkinter as tk
             from tkinter import filedialog
         except Exception as e:
             print(f"Error: GUI mode requires tkinter, which is unavailable: {e}")
-            return None, None
+            return [], None
 
         root = tk.Tk()
         root.withdraw()
         root.attributes('-topmost', True)
 
         try:
-            input_file = filedialog.askopenfilename(
-                title="Select input CIF file",
+            input_files = filedialog.askopenfilenames(
+                title="Select input CIF file(s)",
                 filetypes=[("CIF files", "*.cif"), ("All files", "*.*")],
             )
 
-            if not input_file:
-                return None, None
+            if not input_files:
+                return [], None
 
-            input_dir = str(Path(input_file).parent)
+            input_files = list(input_files)
+            input_dir = str(Path(input_files[0]).parent)
             output_dir = filedialog.askdirectory(
-                title="Select output folder (Cancel to use input file folder)",
+                title="Select output folder (Cancel to use each input file's folder)",
                 initialdir=input_dir,
                 mustexist=True,
             )
 
-            # Keep the flow minimal: canceling folder selection uses the input folder.
+            # Keep the flow minimal: canceling folder selection uses each input's own folder.
             if not output_dir:
-                output_dir = input_dir
+                output_dir = None
 
-            return input_file, output_dir
+            return input_files, output_dir
         finally:
             root.destroy()
+
+    def _expand_input_paths(raw_paths: List[str]) -> List[str]:
+        """Expand glob patterns (useful on Windows shells that don't expand wildcards)."""
+        expanded: List[str] = []
+        seen = set()
+        for raw_path in raw_paths:
+            matches = sorted(glob.glob(raw_path)) if any(c in raw_path for c in '*?[') else [raw_path]
+            if not matches:
+                matches = [raw_path]
+            for match in matches:
+                if match not in seen:
+                    seen.add(match)
+                    expanded.append(match)
+        return expanded
+
+    def _resolve_output_path(input_file: str, output_arg: Optional[str], output_dir: Optional[str]) -> Path:
+        """Determine the output path for a single input file."""
+        input_path = Path(input_file)
+        default_name = f"{input_path.stem}_stripped.cif"
+
+        if output_arg:
+            candidate = Path(output_arg)
+            looks_like_dir = str(output_arg).endswith((os.path.sep, '/', '\\'))
+            if (candidate.exists() and candidate.is_dir()) or looks_like_dir:
+                return candidate / default_name
+            return candidate
+
+        if output_dir:
+            return Path(output_dir) / default_name
+
+        return input_path.parent / default_name
     
     parser = argparse.ArgumentParser(
         description="Generate stripped CIF files containing only essential crystallographic data",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Examples:
-  # Strip a CIF file with default NCS header
-  python cif_stripper.py input.cif output_stripped.cif
+  # Strip a single CIF file with default NCS header
+  python cif_stripper.py input.cif -o output_stripped.cif
+
+  # Strip several CIF files at once
+  python cif_stripper.py file1.cif file2.cif file3.cif
+  python cif_stripper.py *.cif -o output_folder
   
   # Strip without header
-  python cif_stripper.py input.cif output_stripped.cif --no-header
+  python cif_stripper.py input.cif -o output_stripped.cif --no-header
   
   # Use custom header file
-  python cif_stripper.py input.cif output_stripped.cif --header custom_header.txt
+  python cif_stripper.py input.cif -o output_stripped.cif --header custom_header.txt
   
-  # Validate a CIF before stripping
+  # Validate CIF(s) before stripping
   python cif_stripper.py input.cif --validate-only
   
   # List essential fields
@@ -978,14 +1019,14 @@ Examples:
     
     parser.add_argument(
         'input_file',
-        nargs='?',
-        help='Input CIF file to strip'
+        nargs='*',
+        help='Input CIF file(s) to strip (accepts multiple files and glob patterns)'
     )
     
     parser.add_argument(
-        'output_file', 
-        nargs='?',
-        help='Output file for stripped CIF'
+        '-o', '--output',
+        dest='output_file',
+        help='Output file (single input) or output folder (multiple inputs)'
     )
     
     parser.add_argument(
@@ -1002,7 +1043,7 @@ Examples:
     parser.add_argument(
         '--validate-only',
         action='store_true',
-        help='Only validate the CIF for stripping suitability, do not generate output'
+        help='Only validate the CIF(s) for stripping suitability, do not generate output'
     )
     
     parser.add_argument(
@@ -1014,7 +1055,7 @@ Examples:
     parser.add_argument(
         '--gui',
         action='store_true',
-        help='Open a minimal GUI to select input CIF and output folder'
+        help='Open a minimal GUI to select input CIF file(s) and output folder'
     )
     
     args = parser.parse_args()
@@ -1052,24 +1093,27 @@ Examples:
         return
     
     gui_output_dir: Optional[str] = None
+    input_files: List[str] = _expand_input_paths(args.input_file) if args.input_file else []
 
     # GUI mode can be requested explicitly or used as a convenience fallback when no input is provided.
-    if args.gui or not args.input_file:
-        if not args.gui and not args.input_file:
+    if args.gui or not input_files:
+        if not args.gui and not input_files:
             print("No input file provided. Opening file picker...")
-        selected_input, selected_output_dir = _select_paths_with_gui()
-        if not selected_input:
+        selected_inputs, selected_output_dir = _select_paths_with_gui()
+        if not selected_inputs:
             if args.gui:
                 print("No input file selected. Exiting.")
                 return
             parser.error("Input file is required (unless using --list-fields)")
-        args.input_file = selected_input
+        input_files = selected_inputs
         gui_output_dir = selected_output_dir
-    
-    if not os.path.exists(args.input_file):
-        print(f"Error: Input file '{args.input_file}' does not exist")
+
+    missing_files = [f for f in input_files if not os.path.exists(f)]
+    if missing_files:
+        for f in missing_files:
+            print(f"Error: Input file '{f}' does not exist")
         sys.exit(1)
-    
+
     # Set up header file
     script_dir = Path(__file__).parent
     if args.no_header:
@@ -1085,92 +1129,101 @@ Examples:
         header_file_path = str(default_header) if default_header.exists() else None
         if not default_header.exists():
             print("Warning: Default header file 'ncs_header.txt' not found in utils directory")
-    
+
     # Create generator
     generator = StrippedCIFGenerator(header_file_path)
-    
-    # Read input file
-    try:
-        with open(args.input_file, 'r', encoding='utf-8') as f:
-            cif_content = f.read()
-    except Exception as e:
-        print(f"Error reading input file: {e}")
-        sys.exit(1)
-    
-    # Validate CIF
-    print(f"Analyzing CIF file: {args.input_file}")
-    validation = generator.validate_cif_for_stripping(cif_content)
-    
-    print(f"Validation results:")
-    print(f"  Suitable for stripping: {'✓' if validation['is_suitable'] else '✗'}")
-    print(f"  Has atomic coordinates: {'✓' if validation['has_atomic_coordinates'] else '✗'}")
-    print(f"  Has symmetry information: {'✓' if validation['has_symmetry_info'] else '✗'}")
-    print(f"  Essential fields present: {validation['total_essential_fields_present']}")
-    
-    if validation['missing_critical_fields']:
-        print(f"  Missing critical fields: {', '.join(validation['missing_critical_fields'])}")
-    
-    if validation['recommendations']:
-        print("  Recommendations:")
-        for rec in validation['recommendations']:
-            print(f"    - {rec}")
-    
-    # Handle --validate-only option
-    if args.validate_only:
-        print(f"\nValidation complete. CIF is {'suitable' if validation['is_suitable'] else 'not suitable'} for stripping.")
-        return
 
-    # Determine output file path.
-    # If no output was provided, default to the input file's directory and
-    # use the input stem with suffix '_stripped.cif'. If the user supplies an
-    # existing directory (or a path that ends with a separator), place the
-    # default-named file inside that directory.
-    input_path = Path(args.input_file)
-    input_dir = input_path.parent
-    default_name = f"{input_path.stem}_stripped.cif"
+    # A single explicit output file (not a directory) only makes sense with a single input.
+    single_output_file = args.output_file
+    output_dir_for_all = gui_output_dir
+    if len(input_files) > 1 and single_output_file:
+        # With multiple inputs, -o/--output is always treated as a destination folder.
+        output_dir_for_all = single_output_file
+        single_output_file = None
 
-    if gui_output_dir and not args.output_file:
-        output_path = Path(gui_output_dir) / default_name
-        print(f"Using GUI-selected output folder: {output_path.parent}")
-    elif not args.output_file:
-        output_path = input_dir / default_name
-        print(f"No output file provided. Using default: {output_path}")
-    else:
-        candidate = Path(args.output_file)
-        # If candidate is an existing directory, or looks like a directory (ends with separator), use it
-        looks_like_dir = str(args.output_file).endswith(os.path.sep) or str(args.output_file).endswith('/') or str(args.output_file).endswith('\\')
-        if candidate.exists() and candidate.is_dir() or looks_like_dir:
-            output_path = candidate / default_name
-        else:
-            # Treat candidate as a file path. If it is a directory that does not exist,
-            # fall back to using it as a file path (will raise on write if invalid).
-            output_path = candidate
+    if output_dir_for_all and not os.path.exists(output_dir_for_all):
+        os.makedirs(output_dir_for_all, exist_ok=True)
 
-    # Ensure parent directory exists for the output (do not create unexpectedly, just warn)
-    if not output_path.parent.exists():
-        print(f"Warning: Output directory '{output_path.parent}' does not exist. Writing may fail.")
-    
-    # Generate stripped CIF
-    print(f"\nGenerating stripped CIF...")
-    try:
-        include_header = not args.no_header and header_file_path is not None
-        stripped_content = generator.generate_stripped_cif(cif_content, include_header)
-        
-        # Write output file (use computed output_path)
-        out_path_str = str(output_path)
-        with open(out_path_str, 'w', encoding='utf-8') as f:
-            f.write(stripped_content)
-        
-        print(f"✓ Stripped CIF saved to: {out_path_str}")
-        print(f"  Header included: {'✓' if include_header else '✗'}")
-        print(f"  Original file size: {len(cif_content)} characters")
-        print(f"  Stripped file size: {len(stripped_content)} characters")
-        print(f"  Size reduction: {100 * (1 - len(stripped_content) / len(cif_content)):.1f}%")
-        
-    except Exception as e:
-        print(f"Error generating stripped CIF: {e}")
+    succeeded = 0
+    failed = 0
+
+    for index, input_file in enumerate(input_files, start=1):
+        if len(input_files) > 1:
+            print(f"\n[{index}/{len(input_files)}] Processing: {input_file}")
+
+        # Read input file
+        try:
+            with open(input_file, 'r', encoding='utf-8') as f:
+                cif_content = f.read()
+        except Exception as e:
+            print(f"Error reading input file: {e}")
+            failed += 1
+            continue
+
+        # Validate CIF
+        print(f"Analyzing CIF file: {input_file}")
+        validation = generator.validate_cif_for_stripping(cif_content)
+
+        print(f"Validation results:")
+        print(f"  Suitable for stripping: {'✓' if validation['is_suitable'] else '✗'}")
+        print(f"  Has atomic coordinates: {'✓' if validation['has_atomic_coordinates'] else '✗'}")
+        print(f"  Has symmetry information: {'✓' if validation['has_symmetry_info'] else '✗'}")
+        print(f"  Essential fields present: {validation['total_essential_fields_present']}")
+
+        if validation['missing_critical_fields']:
+            print(f"  Missing critical fields: {', '.join(validation['missing_critical_fields'])}")
+
+        if validation['recommendations']:
+            print("  Recommendations:")
+            for rec in validation['recommendations']:
+                print(f"    - {rec}")
+
+        # Handle --validate-only option
+        if args.validate_only:
+            print(f"Validation complete. CIF is {'suitable' if validation['is_suitable'] else 'not suitable'} for stripping.")
+            succeeded += 1
+            continue
+
+        # Determine output path for this file. A single input may use an explicit
+        # output file; otherwise fall back to a shared output directory or the
+        # input file's own directory with a default '_stripped.cif' name.
+        output_arg = single_output_file if len(input_files) == 1 else None
+        output_path = _resolve_output_path(input_file, output_arg, output_dir_for_all)
+        if not output_arg and not output_dir_for_all:
+            print(f"No output file provided. Using default: {output_path}")
+
+        # Ensure parent directory exists for the output (do not create unexpectedly, just warn)
+        if not output_path.parent.exists():
+            print(f"Warning: Output directory '{output_path.parent}' does not exist. Writing may fail.")
+
+        # Generate stripped CIF
+        print(f"Generating stripped CIF...")
+        try:
+            include_header = not args.no_header and header_file_path is not None
+            stripped_content = generator.generate_stripped_cif(cif_content, include_header)
+
+            out_path_str = str(output_path)
+            with open(out_path_str, 'w', encoding='utf-8') as f:
+                f.write(stripped_content)
+
+            print(f"✓ Stripped CIF saved to: {out_path_str}")
+            print(f"  Header included: {'✓' if include_header else '✗'}")
+            print(f"  Original file size: {len(cif_content)} characters")
+            print(f"  Stripped file size: {len(stripped_content)} characters")
+            print(f"  Size reduction: {100 * (1 - len(stripped_content) / len(cif_content)):.1f}%")
+            succeeded += 1
+
+        except Exception as e:
+            print(f"Error generating stripped CIF: {e}")
+            failed += 1
+
+    if len(input_files) > 1:
+        print(f"\nDone: {succeeded} succeeded, {failed} failed out of {len(input_files)} file(s).")
+
+    if failed and not succeeded:
         sys.exit(1)
 
 
 if __name__ == "__main__":
     main()
+
